@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>카카오맵 장소 검색 서비스</title>
+    <style>
+        /* 기본 설정: 화면 전체를 사용하기 위해 여백 제거 */
+        body, html {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            font-family: 'Malgun Gothic', dotum, sans-serif;
+        }
+
+        /* 메인 컨테이너: 왼쪽 리스트와 오른쪽 지도를 2분할 (Flexbox 사용) */
+        #container {
+            display: flex;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* 왼쪽 검색창 및 결과 리스트 영역 */
+        #sidebar {
+            width: 350px; /* 고정 너비 */
+            height: 100%;
+            background-color: #f7f7f7;
+            display: flex;
+            flex-direction: column;
+            border-right: 1px solid #ddd;
+            z-index: 10;
+        }
+
+        /* 검색창 영역 */
+        #search-box {
+            padding: 20px;
+            background-color: #fff;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+
+        #search-box input {
+            width: 70%;
+            padding: 8px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+        }
+
+        #search-box button {
+            padding: 8px 12px;
+            background-color: #ffeb00; /* 카카오 노란색 느낌 */
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        /* 검색 결과 리스트 영역 (스크롤 가능) */
+        #results-list {
+            flex: 1;
+            overflow-y: auto;
+            margin: 0;
+            padding: 0;
+            list-style: none;
+        }
+
+        #results-list li {
+            padding: 15px;
+            border-bottom: 1px solid #eee;
+            cursor: pointer;
+            background: white;
+        }
+
+        #results-list li:hover {
+            background-color: #f0f0f0;
+        }
+
+        #results-list .place-name {
+            display: block;
+            font-weight: bold;
+            color: #333;
+        }
+
+        #results-list .address {
+            font-size: 12px;
+            color: #777;
+        }
+
+        /* 오른쪽 지도 영역 */
+        #map {
+            flex: 1; /* 나머지 공간 모두 차지 */
+            height: 100%;
+        }
+    </style>
+</head>
+<body>
+
+<div id="container">
+    <div id="sidebar">
+        <div id="search-box">
+            <form onsubmit="searchPlaces(); return false;">
+                <input type="text" id="keyword" placeholder="장소를 입력하세요 (예: 강남 맛집)">
+                <button type="submit">검색</button>
+            </form>
+        </div>
+        <ul id="results-list">
+            </ul>
+    </div>
+
+    <div id="map"></div>
+</div>
+
+<script type="text/javascript" src="//dapi.kakao.com/v2/maps/sdk.js?appkey=e2e8ca5053615b8b409007c6ad92b558&libraries=services"></script>
+
+<script>
+    // 전역 변수 설정
+    let map; // 지도 객체
+    let placeService; // 장소 검색 서비스 객체
+    let markers = []; // 생성된 마커들을 관리할 배열
+
+    // 1. 지도가 로드된 후 실행되도록 kakao.maps.load 사용
+    kakao.maps.load(function() {
+        const mapContainer = document.getElementById('map'); // 지도를 표시할 div
+        const mapOption = {
+            center: new kakao.maps.LatLng(37.566826, 126.9786567), // 기본 위치 (서울시청)
+            level: 5 // 확대 레벨 설정 (조건: 5)
+        };
+
+        // 지도 생성
+        map = new kakao.maps.Map(mapContainer, mapOption);
+        
+        // 장소 검색 서비스 객체 생성
+        placeService = new kakao.maps.services.Places();
+
+        // 2. 현재 위치 가져와서 지도 중심 이동시키기
+        getCurrentLocation();
+    });
+
+    // 현재 위치를 받아오는 함수
+    function getCurrentLocation() {
+        if (navigator.geolocation) {
+            // 위치 권한 허용 받기
+            navigator.geolocation.getCurrentPosition(function(position) {
+                const lat = position.coords.latitude; // 위도
+                const lon = position.coords.longitude; // 경도
+                const currentPos = new kakao.maps.LatLng(lat, lon);
+
+                // 지도 중심을 현재 위치로 이동
+                map.setCenter(currentPos);
+                
+                // 현재 위치에 마커 표시 (선택 사항)
+                displayMarker(currentPos, "내 현재 위치");
+            }, function(error) {
+                console.error("위치 정보를 가져올 수 없습니다.", error);
+                alert("위치 정보를 허용하지 않으면 기본 위치가 표시됩니다.");
+            });
+        }
+    }
+
+    // 키워드로 장소를 검색하는 함수
+    function searchPlaces() {
+        const keyword = document.getElementById('keyword').value;
+
+        if (!keyword.replace(/^\s+|\s+$/g, '')) {
+            alert('키워드를 입력해주세요!');
+            return false;
+        }
+
+        // 카카오 장소 검색 API 호출
+        placeService.keywordSearch(keyword, placesSearchCB);
+    }
+
+    // 장소 검색 완료 후 호출되는 콜백 함수
+    function placesSearchCB(data, status, pagination) {
+        if (status === kakao.maps.services.Status.OK) {
+            // 정상적으로 검색되었으면 결과 표시
+            displayPlaces(data);
+        } else if (status === kakao.maps.services.Status.ZERO_RESULT) {
+            alert('검색 결과가 존재하지 않습니다.');
+        } else if (status === kakao.maps.services.Status.ERROR) {
+            alert('검색 결과 중 오류가 발생했습니다.');
+        }
+    }
+
+    // 검색 결과 리스트와 마커를 화면에 표시하는 함수
+    function displayPlaces(places) {
+        const listEl = document.getElementById('results-list');
+        const bounds = new kakao.maps.LatLngBounds(); // 지도의 영역을 재설정하기 위한 객체
+
+        // 이전 검색 결과 제거
+        removeAllMarkers();
+        listEl.innerHTML = '';
+
+        for (let i = 0; i < places.length; i++) {
+            const placePosition = new kakao.maps.LatLng(places[i].y, places[i].x);
+            const marker = displayMarker(placePosition, places[i].place_name);
+            const itemEl = getListItem(i, places[i]); // 리스트 아이템 생성
+
+            // 검색된 장소 위치를 기준으로 지도 범위 재설정하기 위해 좌표 추가
+            bounds.extend(placePosition);
+
+            // 리스트 클릭 시 지도를 해당 위치로 이동
+            itemEl.onclick = function() {
+                map.panTo(placePosition);
+            };
+
+            listEl.appendChild(itemEl);
+        }
+
+        // 검색 결과에 맞춰 지도 범위 조정
+        map.setBounds(bounds);
+    }
+
+    // 리스트 아이템 HTML을 생성하는 함수
+    function getListItem(index, place) {
+        const el = document.createElement('li');
+        let itemStr = `<span class="place-name">${index + 1}. ${place.place_name}</span>`;
+        
+        if (place.road_address_name) {
+            itemStr += `<span class="address">${place.road_address_name}</span>`;
+        } else {
+            itemStr += `<span class="address">${place.address_name}</span>`;
+        }
+
+        el.innerHTML = itemStr;
+        return el;
+    }
+
+    // 마커를 생성하고 지도 위에 표시하는 함수
+    function displayMarker(position, title) {
+        const marker = new kakao.maps.Marker({
+            map: map,
+            position: position
+        });
+
+        markers.push(marker); // 관리 배열에 추가
+        return marker;
+    }
+
+    // 지도 위에 표시된 모든 마커를 제거하는 함수
+    function removeAllMarkers() {
+        for (let i = 0; i < markers.length; i++) {
+            markers[i].setMap(null);
+        }
+        markers = [];
+    }
+</script>
+
+</body>
+</html>
